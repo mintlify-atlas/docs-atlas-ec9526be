@@ -1,0 +1,80 @@
+---
+title: "Image viewer: GPU-accelerated photo display in Extents"
+description: "The image viewer renders photos through a wgpu GPU pipeline at up to 60 FPS, with pan, zoom, tone mapping, exposure preview, and transparency support."
+---
+
+The image viewer is a GPU-rendered canvas that occupies the central area of the Extents workspace. It is built on `wgpu`, the cross-platform WebGPU implementation, and uses a custom WGSL shader pipeline to display photos with real-time adjustments. Interaction — panning, zooming, switching images — feeds directly into the GPU without going through an intermediate software renderer.
+
+## Preview generation
+
+Before a photo appears in the viewer, Extents calls `prepare_preview` to decode the file and produce a full-resolution working image. The response includes the decoded file path alongside its `width` and `height` in pixels. Like thumbnails, previews are cached to disk (keyed by path and modification time), so reopening an image that has already been viewed skips the decode step entirely.
+
+While scrubbing through the filmstrip, the viewer shows the available thumbnail for the current image rather than waiting for a full preview decode. This keeps browsing feel instantaneous even for large RAW files.
+
+## Pan and zoom
+
+<Steps>
+  <Step title="Pan the image">
+    Click and drag anywhere in the viewer to pan. The cursor changes to a grab hand while hovering and a closed fist while dragging. You can also scroll without holding any modifier key to pan horizontally and vertically.
+  </Step>
+  <Step title="Zoom in or out">
+    Scroll while holding `Ctrl` (or `Cmd` on macOS) to zoom. Zoom is cursor-anchored: the point under your cursor stays fixed on screen as the scale changes. The zoom range runs from 1% (`0.01×`) to 3000% (`30×`).
+  </Step>
+  <Step title="Reset the view">
+    Opening a new image resets the transform to fit-to-viewport automatically.
+  </Step>
+</Steps>
+
+Pan and zoom values are maintained in `useImageTransformStore` and written to GPU uniform buffers on every frame via the `TransformBuffer`. The shader applies scale and offset in the vertex stage, so the transformation has no CPU cost per pixel.
+
+## Display render intents
+
+The viewer supports two modes for mapping the working image's linear Rec.2020 colour data to the display's sRGB output. You can switch between them in the display settings panel.
+
+<CardGroup cols={2}>
+  <Card title="SDR clip (intent 0)" icon="sun">
+    Values are converted from linear Rec.2020 to linear sRGB and then clamped to [0, 1]. Highlight detail above the display's white point is clipped. This is the default mode and gives the most accurate representation of an image that was edited for SDR delivery.
+  </Card>
+  <Card title="Tone map — Reinhard (intent 1)" icon="sliders">
+    A luminance-preserving Reinhard operator is applied in the Rec.2020 working space before the colour space conversion and clamp. Scene-referred highlights are compressed rather than clipped, which is useful when evaluating images that contain HDR or specular detail.
+  </Card>
+</CardGroup>
+
+<Note>
+  The display render intent affects **display only** — it does not change the underlying pixel data or any export output. It is a viewing aid, not an edit.
+</Note>
+
+## Exposure preview
+
+The exposure EV slider in the edit panel adjusts `exposure_ev`, a shader uniform uploaded to the GPU each frame via `DisplayParamsBuffer`. In the fragment shader, every pixel's RGB value is multiplied by `exp2(exposure_ev)` before the colour space conversion and tone mapping step. A value of `0.0` (the default) leaves the image unchanged; `+1.0` doubles apparent brightness; `−1.0` halves it.
+
+Because the adjustment lives entirely in the shader, scrubbing the EV slider updates the display in real time without re-decoding or re-uploading the source image.
+
+<Tip>
+  Open the histogram panel alongside the viewer to check clipping while adjusting exposure. The histogram updates alongside the EV slider so you can see exactly when highlights or shadows hit the display limits.
+</Tip>
+
+## Checkerboard background
+
+Images with an alpha channel (for example, PNGs with transparency) can be viewed against a checkerboard pattern instead of the solid dark background. Enabling the checkerboard toggle sets a `display_checkerboard` uniform in the shader. When active, the fragment shader composites each pixel over alternating dark (`0.50, 0.50, 0.50`) and light (`0.85, 0.85, 0.85`) tiles using the pixel's alpha value. The tile size is 4 px at native scale and scales with zoom so the pattern remains visible at any zoom level.
+
+## Render states and frame rate
+
+The renderer operates in one of three states to balance responsiveness against power draw.
+
+| State | Target frame rate | When active |
+|-------|-------------------|-------------|
+| Active | ~60 FPS (16 ms budget) | While panning, zooming, or loading a new image |
+| Idle | ~10 FPS (100 ms budget) | When the image is static and no interaction is in progress |
+| Paused | 0 FPS | When the viewer window is hidden or minimised |
+
+The render loop checks `should_render()` on every tick. If the elapsed time since the last frame is less than the budget for the current state, the frame is skipped. Transitioning from Idle to Active happens automatically when a new interaction begins.
+
+<AccordionGroup>
+  <Accordion title="Why does the viewer drop to 10 FPS when I stop interacting?">
+    Rendering at 60 FPS continuously would consume GPU and CPU resources even when nothing on screen is changing. The Idle state throttles to 10 FPS as a power-saving measure. You will not notice the reduced rate because the image is not animating.
+  </Accordion>
+  <Accordion title="What happens when I switch images quickly?">
+    Each image load is tracked by a monotonically increasing request ID. If a new image is selected before the previous preview has finished loading, the in-flight load task is cancelled (`abort()` is called on its async handle) and a new request begins. Only the response that matches the current active request ID is applied to the renderer; stale responses are discarded.
+  </Accordion>
+</AccordionGroup>

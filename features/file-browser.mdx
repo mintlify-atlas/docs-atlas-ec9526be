@@ -1,0 +1,61 @@
+---
+title: "File browser: navigate and scan your photo library"
+description: "The sidebar file browser lets you navigate your directory tree, select folders, and scan their contents into the gallery for viewing and editing."
+---
+
+The file browser is a sidebar panel that mirrors your filesystem as an expandable directory tree. When you open Extents, the tree is rooted at your home directory. You can expand any subdirectory to reveal its children, and selecting a folder triggers a full scan that populates the gallery with every supported photo file inside it.
+
+## How the tree is built
+
+The file browser calls `get_home_dir` on startup to find your home directory, then calls `get_children_dir_paths` to fetch immediate subdirectories one level deep. Each node in the response carries an `id` (the full path) and a `name` (the directory's basename). When you expand a node that has not yet been loaded, the same command runs again with that node's path as the root, lazily fetching the next level of subdirectories. The tree grows on demand — only the branches you open are ever fetched.
+
+Directories are listed in ascending alphabetical order (the backend sorts by full path). Hidden directories and files whose names start with `.` are excluded by the `ignore` crate's `WalkBuilder`, so dotfiles never appear in either the tree or the subsequent folder scan.
+
+## Selecting a folder
+
+<Steps>
+  <Step title="Click a folder in the tree">
+    Press any folder row in the sidebar. The row highlights to show it is selected, and `start_folder_scan` is invoked with the folder's path.
+  </Step>
+  <Step title="Files arrive in batches">
+    The backend reads the directory and emits a `folder-total` event with the total file count, then streams `folder-scan-batch` events in groups of 64 files each. The gallery updates progressively as each batch arrives so you can start browsing before the full scan completes.
+  </Step>
+  <Step title="Scan completes">
+    Once all batches have been emitted, the backend fires `folder-scan-complete`. Any error during scanning is emitted as `folder-scan-error` instead. After the scan completes, EXIF data for every discovered file is refreshed in the background via a dedicated metadata thread pool, so EXIF fields are available without blocking the UI.
+  </Step>
+</Steps>
+
+Files inside the scanned folder are sorted case-insensitively (using `UniCase`) before being batched, so `Bird.jpg` and `cat.jpg` appear in the expected alphabetical order regardless of filename capitalisation.
+
+## Expanding subdirectories
+
+The tree supports multiple simultaneous expanded nodes. Clicking the caret indicator next to a folder name toggles that folder open or closed independently of other expanded folders. The expanded state is stored in `useFileSystemStore`, so it persists for the duration of the session.
+
+<Note>
+  Expanding a folder in the file browser tree only loads its child **directories** for navigation. To load the **photos** inside a folder, click the folder row itself to select it and trigger a scan.
+</Note>
+
+## Supported file formats
+
+Extents recognises the following formats during a folder scan. Any file whose extension does not appear in this list is silently skipped.
+
+<AccordionGroup>
+  <Accordion title="Standard web and raster formats">
+    `jpg`, `jpeg`, `png`, `gif`, `bmp`, `tif`, `tiff`, `webp`
+  </Accordion>
+  <Accordion title="RAW camera formats">
+    Extents supports RAW decoding via the `rawler` library. Recognised RAW extensions are:
+
+    `3fr`, `ari`, `arw`, `cr2`, `cr3`, `crm`, `crw`, `dcr`, `dcs`, `dng`, `erf`, `fff`, `iiq`, `kdc`, `mef`, `mos`, `mrw`, `nef`, `nrw`, `orf`, `ori`, `pef`, `qtk`, `raf`, `rw2`, `rwl`, `srw`, `x3f`
+
+    <Note>
+      `.raw` files are intentionally excluded even though `rawler` supports them. Generic `.raw` extensions carry a high false-positive rate, so they are omitted until a more reliable detection strategy is in place.
+    </Note>
+  </Accordion>
+  <Accordion title="Why are some of my files not showing up?">
+    Two things can cause a file to be skipped:
+
+    - **Unsupported extension** — the extension is not in the list above. Files without any extension are also skipped.
+    - **Hidden file** — the filename begins with a `.` character. Extents follows the Unix convention of treating dot-files as hidden and excludes them from all scans.
+  </Accordion>
+</AccordionGroup>

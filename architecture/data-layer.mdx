@@ -1,0 +1,158 @@
+---
+title: "Data layer: SQLite, caches, and sidecar persistence"
+description: "Extents stores data in three layers: SQLite for EXIF and annotations, BLAKE3-keyed disk caches for thumbnails and previews, and atomic .exts sidecar files."
+---
+
+Extents separates its persistence concerns into three distinct layers, each optimized for a different access pattern. A bundled SQLite database stores structured metadata and user annotations. A disk cache of JPEG thumbnails and previews eliminates redundant decode work across sessions. Sidecar files placed alongside each image carry the edit recipe and are written atomically to avoid corruption. None of these layers requires a separate server or daemon — everything runs embedded inside the application process.
+
+## SQLite database
+
+The database is opened at startup by `DbConnection::init_db_connection()` and stored in the system cache directory under `com.extents.cache/extents.db`. On macOS this is typically `~/Library/Caches/com.extents.cache/extents.db`; on Linux it follows `$XDG_CACHE_HOME`.
+
+The connection is wrapped in `Arc<Mutex<Connection>>` and stored inside `AppState`, which is managed by Tauri and available to every command handler. Migrations run at startup via `run_migrations`, which creates the two core tables if they do not yet exist.
+
+### Tables
+
+**`image_exif`** — stores extracted EXIF metadata keyed by file path:
+
+```sql
+CREATE TABLE IF NOT EXISTS image_exif (
+    file_path    TEXT    PRIMARY KEY,
+    file_size    INTEGER NOT NULL,
+    modified_time INTEGER NOT NULL,
+    metadata_json TEXT   NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_image_exif_path ON image_exif(file_path);
+```
+
+The `metadata_json` column stores a JSON-serialized `ExifMetadata` struct extracted by `kamadak-exif`. The `file_size` and `modified_time` columns serve as a file-change signature: if either value has changed when `refresh_exif_entries` runs, the metadata is re-extracted from disk and the row is upserted. This avoids re-reading EXIF on every folder scan for files that have not changed.
+
+**`image_annotations`** — stores user-assigned ratings and flags per image path:
+
+```sql
+CREATE TABLE IF NOT EXISTS image_annotations (
+    file_path TEXT    PRIMARY KEY,
+    rating    INTEGER NOT NULL DEFAULT 0,
+    flag      TEXT    NOT NULL DEFAULT 'unflagged',
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_image_annotations_path ON image_annotations(file_path);
+```
+
+Ratings are integers in the range 0–5 (clamped on write). Flags are one of three string values: `picked`, `rejected`, or `unflagged`. Both are written with `INSERT ... ON CONFLICT DO UPDATE` so a single upsert handles both creation and update without a prior read.
+
+## Thumbnail and preview caches
+
+### CacheManager
+
+The `CacheManager` (`src-tauri/src/core/cache/manager.rs`) owns the cache directory and three dedicated Rayon thread pools:
+
+| Pool | Thread count | Purpose |
+|---|---|---|
+| `thumbnail_pool` | `max(2, min(8, cores * 3/4))` | JPEG thumbnail generation |
+| `preview_pool` | same formula | Larger preview generation for the editor view |
+| `metadata_pool` | `max(1, min(2, thumbnail_pool / 2))` | EXIF extraction during folder scans |
+
+A `raw_prefetch_limiter` semaphore caps concurrent RAW file prefetch operations at `max(1, min(2, cores / 4))` to prevent I/O saturation on slow storage. An `inflight_thumbnail_generation_map` tracks in-progress thumbnail jobs by cache path using `tokio::sync::watch` channels, so concurrent requests for the same thumbnail coalesce rather than triggering duplicate work.
+
+### Cache key derivation
+
+Cache files are named using BLAKE3 hashes computed from the original file path and its modification time (in seconds since UNIX_EPOCH):
+
+```rust
+let mut hasher = blake3::Hasher::new();
+hasher.update(original_path.as_bytes());
+hasher.update(&modification_time_secs.to_le_bytes());
+let hash = hasher.finalize();
+let cache_filename = format!("{}.jpg", hash.to_hex());
+```
+
+This scheme provides two guarantees:
+- The same path with the same mtime always maps to the same cache file (stable reads).
+- Any change to the file — even metadata-only changes that update mtime — produces a different hash and therefore a different cache path (automatic invalidation).
+
+Cache files are stored as JPEG under type-specific subdirectories:
+
+| `CacheType` | Subdirectory |
+|---|---|
+| `Thumbnail` | `thumbnails/` |
+| `Preview` | `previews/` |
+| `All` | _(root cache directory)_ |
+
+### Cache management commands
+
+Two Tauri commands expose cache management to the frontend:
+
+- `get_cache_size(cache_type)` — walks the cache directory and sums the sizes of all `.jpg` files, returning the total in bytes.
+- `clear_cache(cache_type)` — removes and recreates the target directory, wiping all cached files of that type.
+
+## Sidecar files (.exts)
+
+Edit recipes are persisted as JSON sidecar files placed alongside the original image. The extension is `.exts` — for example, `DSC_0042.NEF` produces a sidecar at `DSC_0042.exts`. Sidecar handling lives in `src-tauri/src/core/sidecar.rs`.
+
+### Sidecar schema
+
+```json
+{
+  "version": 1,
+  "process_version": 1,
+  "updated_at": "2026-04-21T14:30:00Z",
+  "app": {
+    "name": "Extents",
+    "version": "0.0.4"
+  },
+  "source": {
+    "path_hint": "/Users/alice/Photos/DSC_0042.NEF"
+  },
+  "recipe": {
+    "exposure_ev": 0.75
+  }
+}
+```
+
+The `version` field versions the sidecar schema. The `process_version` field versions the processing pipeline so that future pipeline changes can detect sidecars written with an older algorithm. The `recipe` object is an `EditRecipe` struct — currently it carries only `exposure_ev`, but it is designed to grow as new controls are added.
+
+### Atomic writes
+
+Sidecar files are written atomically to prevent partial writes from corrupting a recipe:
+
+<Steps>
+  <Step title="Serialize">
+    The `Sidecar` struct is serialized to pretty-printed JSON bytes using `serde_json::to_vec_pretty`.
+  </Step>
+  <Step title="Write to a temporary file">
+    The bytes are written to a hidden temporary file in the same directory: `.DSC_0042.exts.tmp`. The file is flushed and `sync_all()` is called to ensure all bytes reach disk.
+  </Step>
+  <Step title="Atomic rename">
+    `fs::rename` atomically replaces the final sidecar path with the temporary file. On POSIX file systems, `rename` is guaranteed atomic — the reader always sees either the old complete file or the new complete file, never a partial write.
+  </Step>
+</Steps>
+
+### Loading sidecars
+
+`load_sidecar(path)` derives the `.exts` path from the image path and attempts to read and deserialize it. If no sidecar exists yet (new image, no prior edits), the function returns a default `Sidecar` carrying a zeroed `EditRecipe`. This means the caller always gets a valid recipe regardless of whether the user has edited the image before.
+
+<AccordionGroup>
+  <Accordion title="Where is the database stored?">
+    The SQLite database is stored in the system cache directory, not in the user's home folder or the application bundle. The exact path is resolved at runtime by the `dirs` crate:
+
+    - **macOS:** `~/Library/Caches/com.extents.cache/extents.db`
+    - **Linux:** `$XDG_CACHE_HOME/com.extents.cache/extents.db` (falls back to `~/.cache/com.extents.cache/extents.db`)
+    - **Windows:** `%LOCALAPPDATA%\com.extents.cache\extents.db`
+
+    The database is safe to delete — Extents will recreate it on next launch and re-populate it on the next folder scan. Annotations (ratings and flags) are the only data that cannot be recovered from the source files, so users should back up the database if they rely on those values.
+  </Accordion>
+  <Accordion title="How does thumbnail cache invalidation work?">
+    Invalidation is implicit and does not require a background job or explicit expiry. The cache key for every thumbnail is a BLAKE3 hash of the file's absolute path concatenated with its modification time in seconds:
+
+    ```
+    BLAKE3(path_bytes || mtime_le_bytes) → hex → "{hash}.jpg"
+    ```
+
+    When Extents checks whether a thumbnail exists, it recomputes this hash from the current file metadata. If the file has been modified — even a silent touch that only updates mtime — the computed hash changes, the old cache path no longer exists, and the thumbnail is regenerated. The stale file at the old path is left in place until the cache is explicitly cleared via `clear_cache`. This means the cache grows over time as files are edited; `get_cache_size` and `clear_cache` are provided to let users manage disk usage from the settings UI.
+  </Accordion>
+  <Accordion title="What happens if a sidecar file is missing or corrupt?">
+    `load_sidecar` handles both cases gracefully. If the `.exts` file does not exist, it returns a default `Sidecar` with a zeroed `EditRecipe` — the image opens with no adjustments applied. If the file exists but cannot be parsed (corrupt JSON, schema mismatch), `load_sidecar` returns a `SidecarError::ParseFailed` which the calling command can surface to the frontend. In practice, the atomic write strategy makes silent corruption very unlikely on any journaled file system.
+  </Accordion>
+</AccordionGroup>

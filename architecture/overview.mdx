@@ -1,0 +1,99 @@
+---
+title: "Extents architecture: Rust, wgpu, React, and Tauri"
+description: "How Extents layers a Tauri desktop shell, Rust/wgpu GPU renderer, React frontend, SQLite database, and BLAKE3-keyed disk caches into one native application."
+---
+
+Extents is a native desktop application built on [Tauri](https://tauri.app/), which embeds a Rust backend and a React/TypeScript frontend in a single binary. The Rust side owns all computationally intensive work — image decoding, GPU rendering, metadata extraction, and disk caching — while the frontend handles presentation, user interaction, and state synchronization. The two sides communicate exclusively through Tauri's IPC layer: the frontend calls typed Tauri commands with `invoke`, and the backend pushes progress and scan results back to the frontend through Tauri events.
+
+## How the layers fit together
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  React / TypeScript frontend                            │
+│  Zustand stores · TanStack Query · HeroUI · Tailwind    │
+├────────────────────────┬────────────────────────────────┤
+│  Tauri IPC             │  Tauri events                  │
+│  invoke(command, args) │  folder-scan-batch             │
+│                        │  folder-total                  │
+│                        │  folder-scan-complete          │
+├────────────────────────┴────────────────────────────────┤
+│  Rust backend (extents_lib)                             │
+│                                                         │
+│  ┌─────────────┐  ┌──────────────┐  ┌───────────────┐  │
+│  │  Processing │  │   Renderer   │  │  Data layer   │  │
+│  │  pipeline   │  │  (wgpu)      │  │  SQLite +     │  │
+│  │  ingest →   │  │  Float32     │  │  caches +     │  │
+│  │  tone map   │  │  textures    │  │  sidecars     │  │
+│  └─────────────┘  └──────────────┘  └───────────────┘  │
+└─────────────────────────────────────────────────────────┘
+```
+
+## Frontend stack
+
+The frontend is a React 18 single-page application bundled with Vite and written in TypeScript. Application state is managed with [Zustand](https://github.com/pmndrs/zustand), and server-side data is fetched and cached with [TanStack Query](https://tanstack.com/query). The component library is [HeroUI](https://www.heroui.com/), styled with Tailwind CSS v4. Virtualized lists use `@tanstack/react-virtual` to keep large folder views performant.
+
+## Rust backend
+
+The backend is a Tauri 2 application exposing a single `extents_lib` crate. State is split into two Tauri-managed singletons:
+
+- **`AppState`** — wraps a `DbConnection` (SQLite via rusqlite) and the `Renderer` instance behind an `Arc<Mutex<Option<Renderer>>>`.
+- **`CacheManager`** — owns three Rayon thread pools (thumbnail, preview, metadata), an inflight-generation map keyed by cache path, and a semaphore that limits concurrent RAW prefetch operations.
+
+Both are registered with `app.manage(...)` at startup and are available to every Tauri command handler through Tauri's state injection.
+
+### Key Rust crates
+
+| Crate | Role |
+|---|---|
+| `wgpu 26` | GPU surface, pipeline, and texture management |
+| `tauri 2` | Desktop shell, IPC, plugin system |
+| `rawler 0.7` | RAW file decoding (CR2, NEF, ARW, DNG, and many more) |
+| `image 0.25` | Raster image decoding (JPEG, PNG, TIFF, WebP, etc.) |
+| `rusqlite 0.37` (bundled) | Embedded SQLite database |
+| `rayon 1.10` | Work-stealing thread pools for parallel thumbnail generation |
+| `blake3 1.8` | Fast cryptographic hashing for cache key derivation |
+| `kamadak-exif 0.6` | EXIF metadata extraction |
+| `fast_image_resize 5` | High-quality downscaling for thumbnail and preview generation |
+| `bytemuck 1.12` | Zero-copy casting between Rust structs and GPU uniform buffers |
+| `anyhow 1.0` | Ergonomic error propagation across pipeline stages |
+
+## Frontend–backend communication
+
+Every user action that requires data from the Rust side is initiated via `invoke`. The backend processes the request synchronously or asynchronously (using Tokio or `spawn_blocking` as appropriate) and returns a result.
+
+For long-running operations such as folder scanning, the backend emits Tauri events that the frontend listens to in real time:
+
+| Event | Payload | Description |
+|---|---|---|
+| `folder-total` | `number` | Total image count found in the scanned folder |
+| `folder-scan-batch` | `FileMetadata[]` | A batch of up to 64 file entries with path and size |
+| `folder-scan-complete` | — | Signals that scanning has finished |
+| `folder-scan-error` | `string` | Error message if scanning fails |
+
+EXIF extraction is triggered in the background during a folder scan via the `metadata_pool` thread pool, so the grid renders immediately from path data and enriches lazily as metadata arrives.
+
+## Explore each subsystem
+
+<CardGroup cols={2}>
+  <Card
+    title="Processing pipeline"
+    icon="layers"
+    href="/architecture/processing-pipeline"
+  >
+    Seven-stage scene-referred workflow from RAW decode to GPU display, including the working image format and tone mapping.
+  </Card>
+  <Card
+    title="wgpu renderer"
+    icon="cpu"
+    href="/architecture/renderer"
+  >
+    GPU-accelerated display built on wgpu: render states, transform system, WGSL shaders, and live parameter updates.
+  </Card>
+  <Card
+    title="Data layer"
+    icon="database"
+    href="/architecture/data-layer"
+  >
+    SQLite for EXIF and annotations, BLAKE3-keyed thumbnail and preview caches, and atomic sidecar files for edit recipes.
+  </Card>
+</CardGroup>

@@ -1,0 +1,188 @@
+---
+title: "Image processing pipeline: scene-referred workflow"
+description: "Extents processes images through seven ordered stages from RAW decode to GPU display, keeping data in Linear Rec.2020 Float32 until the tone-mapping step."
+---
+
+Extents processes every image through a fixed seven-stage pipeline that keeps data in a physically meaningful, high-dynamic-range representation for as long as possible. Creative adjustments happen in scene-referred linear space; tone mapping and color space conversion happen only at the end, immediately before display or export. This ordering guarantees that operations do not interfere with one another and that display output and exported files are produced by identical logic.
+
+## Working image format
+
+After ingest, every image is normalized to a single internal representation used by all subsequent pipeline stages:
+
+| Property | Value |
+|---|---|
+| Color space | Linear Rec.2020 |
+| Data type | Float32 per channel |
+| Channels | RGB (alpha carried separately in `AlphaPlane`) |
+
+This type is `ProcessingPipelineImage` in the Rust codebase (`src-tauri/src/core/processing_pipeline/types.rs`). Its color data is a `WorkingImage` — a validated buffer of `RgbPixel` values — and an optional `AlphaPlane` whose dimensions must match the color image exactly. Channel values are not clamped; HDR scene values can exceed 1.0 and must remain representable until tone mapping compresses them.
+
+```rust
+// types.rs — the canonical working image
+pub struct WorkingImage {
+    dimensions: ImageDimensions,
+    pixels: Vec<RgbPixel>,  // Linear Rec.2020, f32, unbounded
+}
+
+pub struct RgbPixel {
+    pub red: f32,
+    pub green: f32,
+    pub blue: f32,
+}
+
+pub enum DisplayRenderIntent {
+    DirectSdr,      // pass through without tone mapping
+    ToneMapToSdr,   // Reinhard luminance tone map before display
+}
+```
+
+## Pipeline stages
+
+<Steps>
+  <Step title="Ingest / Input">
+    The ingest stage decodes the image file and converts it into the working image format. This stage is agnostic to the container format: RAW files (CR2, NEF, ARW, DNG, and many others) are decoded via the `rawler` crate; raster files (JPEG, PNG, TIFF, WebP, BMP, GIF) are decoded via the `image` crate.
+
+    Regardless of source format, the output of ingest is always a `WorkingImage` in Linear Rec.2020, Float32. Any gamma or transfer function present in a raster source is removed during conversion. The pipeline proper begins after this stage — all downstream stages assume a valid working image.
+
+    **Input formats supported:** `jpg`, `jpeg`, `png`, `tif`, `tiff`, `bmp`, `gif`, `webp`, `3fr`, `ari`, `arw`, `cr2`, `cr3`, `crw`, `dcr`, `dcs`, `dng`, `erf`, `fff`, `iiq`, `kdc`, `mef`, `mos`, `mrw`, `nef`, `nrw`, `orf`, `pef`, `raf`, `rw2`, `rwl`, `srw`, `x3f`
+  </Step>
+
+  <Step title="Preprocessing (technical normalization)">
+    Preprocessing applies required technical corrections before any user-driven editing begins. For raster sources this stage is minimal or a no-op. For RAW sources it is mandatory and performs the following operations in order:
+
+    - **Demosaicing** — converts sensor Bayer pattern data to an RGB image
+    - **Black level correction** — subtracts the sensor black level to establish true zero
+    - **White balance (camera baseline)** — scales RGB channels according to the camera-measured white balance stored in the RAW metadata
+    - **Camera color transform** — maps from the camera's native color space to the Linear Rec.2020 working space
+    - **Lens corrections** (optional) — distortion, vignetting, and chromatic aberration corrections when lens profile data is available
+    - **Orientation and crop normalization** — applies any rotation or crop encoded in EXIF
+
+    The output of this stage is a normalized working image that represents a physically calibrated starting point. This stage is not considered creative editing.
+  </Step>
+
+  <Step title="Scene-linear adjustments">
+    Operations in this stage must be mathematically correct in linear light. Only two operations are defined here:
+
+    - **Exposure** — multiplication by a power of 2, expressed in EV stops (`color * 2^exposure_ev`). This is the primary brightness control and maps directly to physical exposure changes.
+    - **White balance refinement** — independent per-channel scaling to allow the user to adjust the white balance beyond the camera baseline.
+
+    No gamma or perceptual transforms are permitted in this stage. All computation stays in the linear Rec.2020 working space.
+  </Step>
+
+  <Step title="Perceptual (log-domain) adjustments">
+    Adjustments that are more intuitive in perceptual space are applied here. Operations may internally convert to a logarithmic or perceptual domain to perform their work, but they must return the image to linear light before exiting this stage. The working image leaving this stage is still in Linear Rec.2020.
+
+    Defined operations:
+    - **Contrast** — tonal shaping that adjusts the slope of the tonal curve
+    - **Global tone adjustments** — highlights, shadows, and other broad tonal controls
+  </Step>
+
+  <Step title="Tone mapping">
+    Tone mapping compresses the scene-referred HDR data into a range suitable for display. This is the boundary between scene-referred and display-referred processing; all creative edits must be complete before this stage executes.
+
+    Extents implements **Reinhard luminance tone mapping**: the luminance of each pixel is mapped through the Reinhard operator, and then the original color is scaled proportionally to preserve hue and saturation.
+
+    ```wgsl
+    // shader.wgsl — Reinhard luminance tone mapping
+    fn rec2020_luminance(color: vec3<f32>) -> f32 {
+      return dot(color, vec3<f32>(0.2627, 0.6780, 0.0593));
+    }
+
+    fn reinhard_tone_map_luminance(luminance: f32) -> f32 {
+      return luminance / (1.0 + luminance);
+    }
+
+    fn tone_map_scene_color(color: vec3<f32>) -> vec3<f32> {
+      let scene_luminance = rec2020_luminance(color);
+      if (scene_luminance <= 0.0) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+      }
+      let mapped_luminance = reinhard_tone_map_luminance(scene_luminance);
+      let scale = mapped_luminance / scene_luminance;
+      return color * scale;
+    }
+    ```
+
+    Tone mapping is only applied when the image's `DisplayRenderIntent` is `ToneMapToSdr`. When it is `DirectSdr`, the image is passed directly to the display transform without compression.
+  </Step>
+
+  <Step title="Display transform">
+    The display transform converts the tone-mapped image from the Linear Rec.2020 working space to the target display color space. The current target is linear sRGB, which is then written to the surface framebuffer where the operating system applies the sRGB transfer function (gamma) before sending pixels to the monitor.
+
+    The conversion matrix in the WGSL shader is:
+
+    ```wgsl
+    // shader.wgsl — Linear Rec.2020 → Linear sRGB color matrix
+    fn linear_rec2020_to_linear_srgb(color: vec3<f32>) -> vec3<f32> {
+      return vec3<f32>(
+        ( 1.6605 * color.r) + (-0.5876 * color.g) + (-0.0728 * color.b),
+        (-0.1246 * color.r) + ( 1.1329 * color.g) + (-0.0083 * color.b),
+        (-0.0182 * color.r) + (-0.1006 * color.g) + ( 1.1187 * color.b)
+      );
+    }
+    ```
+
+    The result is clamped to `[0.0, 1.0]` before being written to the framebuffer.
+  </Step>
+
+  <Step title="Output (display and export)">
+    The final stage delivers the display-referred image to its destination.
+
+    **Display path:** The processed image is uploaded as a Float32 RGBA texture to the wgpu renderer. The fragment shader executes stages 3 (exposure) through 6 (display transform) in real time on the GPU, so adjusting a slider updates the display without re-decoding the source file.
+
+    **Export path:** Full-resolution rendering using the same pipeline logic and the same edit recipe. Export runs the full CPU-side pipeline to produce a raster at the original image dimensions, then encodes it to the user-selected format (JPEG, PNG, or TIFF) and color space.
+
+    <Note>
+      Display and export are guaranteed to produce identical results because both paths consume the same `EditRecipe` and apply identical pipeline logic. There is no separate "export mode" — the display shader and the export render share the same math.
+    </Note>
+  </Step>
+</Steps>
+
+## Full fragment shader
+
+The entire per-pixel display path — exposure, optional tone mapping, and color space conversion — is executed in a single WGSL fragment shader pass.
+
+```wgsl
+// shader.wgsl — full fragment shader
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+  let texture_sample = textureSample(imageTexture, imageSampler, input.texture_coordinates);
+
+  // Stage 3: scene-linear exposure adjustment
+  let working_color = apply_exposure(texture_sample.rgb, uDisplayParams.exposure_ev);
+
+  // Stages 5–6: tone mapping + display transform (intent-controlled)
+  let display_color =
+    map_working_color_to_display(working_color, uDisplayParams.display_render_intent);
+
+  // Optional: checkerboard background for transparency visualization
+  if (uTransform.display_checkerboard.x < 0.5) {
+    return vec4<f32>(display_color, 1.0);
+  }
+
+  let checkboard_tile_size = 4.0;
+  let checkboard = vec2<u32>(
+    floor((input.texture_coordinates * vec2<f32>(textureDimensions(imageTexture, 0))
+           * uTransform.scale) / checkboard_tile_size)
+  );
+  let is_dark_tile = ((checkboard.x + checkboard.y) % 2u) == 0u;
+  let tile_checker = select(vec3<f32>(0.85), vec3<f32>(0.50), is_dark_tile);
+  let rgb_values = tile_checker * (1.0 - texture_sample.a) + display_color * texture_sample.a;
+
+  return vec4<f32>(rgb_values, 1.0);
+}
+```
+
+## Key principles
+
+<AccordionGroup>
+  <Accordion title="Why scene-referred processing?">
+    Keeping the working image in linear light preserves physical relationships between pixel values. Operations like exposure multiplication are mathematically equivalent to changing the camera's shutter speed or aperture. Applying perceptual or display transforms early would make these operations non-linear and unpredictable. Scene-referred processing also means the working image contains the full dynamic range of the original capture, so tone mapping decisions can be deferred until the last possible moment.
+  </Accordion>
+  <Accordion title="Why Linear Rec.2020 as the working space?">
+    Rec.2020 has a wider color gamut than sRGB or Display P3, which means the working space can represent colors that exist in camera captures but would be clipped by a narrower working space. Using a wide-gamut linear space as the pipeline's internal format avoids gamut clipping during processing, even when the final output target is sRGB.
+  </Accordion>
+  <Accordion title="Why are pipeline stages fixed in order?">
+    The ordering is physically motivated. Scene-linear adjustments must precede tone mapping because tone mapping is designed to operate on scene-referred HDR data. Applying contrast or tonal adjustments after tone mapping would be operating on display-referred data, which has different perceptual properties. Fixing the order removes an entire class of user errors and ensures that the pipeline's mathematical guarantees hold for all images and all edit recipes.
+  </Accordion>
+</AccordionGroup>

@@ -1,0 +1,187 @@
+---
+title: "Extents wgpu renderer: GPU-accelerated image display"
+description: "How Extents uses wgpu to display images at up to 60 FPS, manage Float32 textures, apply transforms, and execute exposure and tone-mapping math in WGSL."
+---
+
+The Extents renderer is a custom GPU pipeline built on [wgpu](https://wgpu.rs/), Rust's cross-platform WebGPU implementation. It owns the native window surface, manages image textures, and drives the fragment shader that executes exposure adjustment, tone mapping, and color space conversion on every frame. Because the entire display transform runs on the GPU, adjusting any slider (for example, dragging exposure) produces an instant visual response without re-decoding or re-processing the source image on the CPU.
+
+## Renderer struct
+
+The `Renderer` struct (`src-tauri/src/renderer/renderer.rs`) aggregates every component required to produce a frame:
+
+| Field | Type | Role |
+|---|---|---|
+| `context` | `RenderContext` | wgpu `Device`, `Queue`, `Surface`, and surface configuration |
+| `pipeline` | `RenderPipeline` | Compiled WGSL vertex and fragment shaders, bind group layout |
+| `vertex_buffer` | `VertexBuffer` | Six vertices forming two triangles that cover the image quad |
+| `texture_manager` | `TextureManager` | Float32 RGBA texture and sampler uploaded from the working image |
+| `transform_buffer` | `TransformBuffer` | GPU uniform buffer for zoom, pan, and checkerboard toggle |
+| `display_params_buffer` | `DisplayParamsBuffer` | GPU uniform buffer for exposure and display render intent |
+| `bind_group` | `wgpu::BindGroup` | Binds the texture, sampler, transform, and display params uniforms |
+| `viewport` | `Mutex<Viewport>` | Sub-region of the window surface the image is rendered into |
+| `render_state` | `RenderState` | Controls frame rate: `Active`, `Idle`, or `Paused` |
+| `fit_scale` | `f32` | Computed auto-fit scale that makes the image fill the viewport |
+
+## Render loop and frame rates
+
+The renderer operates in one of three states that control how often frames are produced:
+
+```rust
+pub enum RenderState {
+    Idle,   // ~10 FPS — no active interaction
+    Active, // ~60 FPS — user is interacting (dragging, panning, resizing)
+    Paused,  // 0 FPS  — renderer is suspended (window hidden, etc.)
+}
+```
+
+The `should_render` method enforces these rates using an elapsed-time check against `last_render`:
+
+- `Active` renders when at least **16 ms** have elapsed (≈60 FPS).
+- `Idle` renders when at least **100 ms** have elapsed (≈10 FPS).
+- `Paused` never renders.
+
+The frame rate transitions are driven by Tauri commands called from the frontend (`set_render_state`). When the user interacts with the canvas the frontend switches the renderer to `Active`; when interaction ends it drops back to `Idle`.
+
+## Texture management
+
+Images are uploaded to the GPU as **Float32 RGBA textures**. The CPU-side processing pipeline produces a `WorkingImage` (Linear Rec.2020, Float32) which is converted to a flat `Vec<f32>` RGBA buffer and handed to `update_texture`. The `TextureManager` creates or recreates the `wgpu::Texture` at the new dimensions and writes the pixel data via `queue.write_texture`.
+
+When a new texture is uploaded, the bind group is recreated to point at the new texture view:
+
+```rust
+pub fn update_texture(&mut self, texels: &[f32], width: u32, height: u32) {
+    self.texture_manager.update(
+        &self.context.device,
+        &self.context.queue,
+        texels,
+        width,
+        height,
+    );
+
+    // Bind group must be recreated when the texture changes
+    self.bind_group = self.pipeline.create_bind_group(
+        &self.context.device,
+        self.texture_manager.view(),
+        self.transform_buffer.as_entire_binding(),
+        self.display_params_buffer.as_entire_binding(),
+    );
+
+    self.update_vertices();
+}
+```
+
+<Note>
+  Changing exposure, tone-mapping mode, or other display parameters does **not** re-upload the texture. Those values live in the `DisplayParamsBuffer` uniform and are written to the GPU with a single `queue.write_buffer` call. The texture stays on the GPU until a different image is loaded.
+</Note>
+
+## Transform system
+
+The renderer's transform system maps from image space to NDC (Normalized Device Coordinates) so the image fills the viewport at the correct aspect ratio and responds to pan and zoom.
+
+There are three cooperating scale values:
+
+| Value | Meaning |
+|---|---|
+| `vertex_scale_x / y` | Aspect-ratio correction so the image quad matches the image dimensions |
+| `fit_scale` | Computed from the viewport dimensions to auto-fit the image inside the viewport |
+| `pending_scale` | User-controlled zoom multiplier (1.0 = no zoom) |
+
+These are combined into a single `combined_scale = pending_scale * fit_scale` that is written into the `TransformUniforms`. The pan offset is also normalized to NDC, accounting for the viewport's position and size within the window:
+
+```rust
+fn apply_transform_with_viewport(&mut self, viewport: &Viewport) {
+    let combined_scale = self.pending_scale * self.fit_scale;
+
+    let ndc_center_x = (viewport_center_x / window_width) * 2.0 - 1.0;
+    let ndc_center_y = 1.0 - (viewport_center_y / window_height) * 2.0;
+
+    let offset_x = ndc_center_x + self.pending_offset_x * viewport_fraction_x;
+    let offset_y = ndc_center_y + self.pending_offset_y * viewport_fraction_y;
+
+    self.transform_buffer.update(
+        &self.context.queue,
+        combined_scale,
+        offset_x,
+        offset_y,
+        self.checkerboard_enabled,
+    );
+}
+```
+
+The `fit_scale` is computed as the minimum of the width-based and height-based fit scales, ensuring the full image is always visible without cropping:
+
+```rust
+fn compute_fit_scale(&self, viewport: &Viewport) -> f32 {
+    let scale_from_width =
+        (viewport.width as f32 / window_width) / self.vertex_scale_x.max(f32::EPSILON);
+    let scale_from_height =
+        (viewport.height as f32 / window_height) / self.vertex_scale_y.max(f32::EPSILON);
+    scale_from_width.min(scale_from_height)
+}
+```
+
+## Viewport proxy
+
+The renderer can be constrained to render inside a sub-region of the window surface. This is how the image panel in the Extents UI is isolated from the sidebar and control panels — the wgpu surface covers the entire window, but the renderer clips output to the viewport rectangle defined by `update_proxy_viewport`.
+
+The viewport stores `x`, `y`, `width`, and `height` in physical pixels. All transform calculations account for the viewport's position and size so that zoom and pan behave as if the viewport were a standalone window.
+
+## Display parameters and WGSL uniforms
+
+The WGSL shader uses two uniform structs bound at groups 2 and 3:
+
+```wgsl
+// shader.wgsl — uniform struct definitions
+struct Transform {
+  scale: vec2<f32>,
+  offset: vec2<f32>,
+  display_checkerboard: vec2<f32>,  // x >= 0.5 enables checkerboard
+};
+
+struct DisplayParams {
+  exposure_ev: f32,           // EV offset applied as color * exp2(ev)
+  display_render_intent: u32, // 0 = DirectSdr, 1 = ToneMapToSdr
+  _padding: vec2<u32>,
+};
+
+@group(0) @binding(2) var<uniform> uTransform: Transform;
+@group(0) @binding(3) var<uniform> uDisplayParams: DisplayParams;
+```
+
+The `exposure_ev` field maps directly to the `EditRecipe.exposure_ev` field persisted in the sidecar file. When the user moves the exposure slider, the frontend calls `invoke("sync_sidecar", ...)`, which reads the active sidecar's recipe and writes a new `DisplayParamsUniforms` to the GPU buffer via `queue.write_buffer` — no texture upload, no CPU decode, just a uniform write.
+
+`display_render_intent` selects between two display paths at runtime:
+
+| Value | Behavior |
+|---|---|
+| `0` (`DirectSdr`) | Color matrix only — Linear Rec.2020 → Linear sRGB, no tone mapping |
+| `1` (`ToneMapToSdr`) | Reinhard luminance tone map followed by the color matrix |
+
+## Checkerboard background
+
+The checkerboard background for transparency visualization is driven by the `display_checkerboard` field in the `Transform` uniform. When enabled (`x >= 0.5`), the fragment shader computes a tile pattern in texture-space coordinates scaled by the current zoom:
+
+```wgsl
+let checkboard_tile_size = 4.0; // pixels
+let checkboard = vec2<u32>(
+  floor((texture_element * uTransform.scale) / checkboard_tile_size)
+);
+let is_dark_tile = ((checkboard.x + checkboard.y) % 2u) == 0u;
+let tile_checker = select(light_tile, dark_tile, is_dark_tile);
+
+// Blend checkerboard with display color using texture alpha
+let rgb_values = tile_checker * (1.0 - texture_sample.a)
+               + display_color * texture_sample.a;
+```
+
+The checkerboard tiles scale with zoom so that at any zoom level the tiles remain visually consistent in screen space.
+
+## Image request lifecycle
+
+The renderer has a request-ID system to prevent stale async loads from overwriting a newer image. When the frontend requests a new image:
+
+1. `begin_image_request()` is called, incrementing a counter and returning a new `request_id`. Any in-progress async load is aborted.
+2. The async load task is attached via `attach_load_handle(request_id, handle)`. If the request ID is already stale (a newer request arrived), the handle is aborted immediately.
+3. When the load completes, `complete_image_request(request_id)` is called. If the ID no longer matches the active request, the result is discarded.
+
+This ensures that rapid image switching in the grid never displays a stale image.

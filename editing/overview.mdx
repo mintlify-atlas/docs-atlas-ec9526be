@@ -1,0 +1,69 @@
+---
+title: "Editing in Extents: non-destructive, GPU-accelerated"
+description: "Extents never modifies your original files. Edits are captured in a versioned .exts sidecar, applied live through the GPU renderer, and recoverable at any time."
+---
+
+Extents is built around a single principle: your original image files are permanent. Every adjustment you make — exposure, tone mapping intent, and all future controls — is stored in a small sidecar file that lives beside the original. You can close the app, reopen it weeks later, and your edits are exactly where you left them, without a single pixel of the source file ever changing.
+
+## How edits flow through the pipeline
+
+When you open an image, Extents decodes it into a **working image** — a Linear Rec.2020, Float32 representation held in GPU memory. From there your edits pass through a fixed sequence of pipeline stages before reaching the screen.
+
+<Steps>
+  <Step title="Ingest and normalization">
+    The image is decoded from disk (JPEG, PNG, TIFF, or RAW) and converted to Linear Rec.2020 / Float32. For RAW files this includes demosaicing, black-level correction, white balance, and a camera-to-working-space color transform.
+  </Step>
+  <Step title="Scene-linear adjustments">
+    Operations that must remain physically correct run here in linear light. Exposure is the primary control at this stage: it multiplies scene luminance by a power-of-two scale factor derived from your EV value. No gamma transform is applied.
+  </Step>
+  <Step title="Perceptual adjustments">
+    Contrast, tonal shaping, and similar controls that are better expressed in perceptual space run here. Internally these may convert to a logarithmic domain, but they return to linear space before the next stage.
+  </Step>
+  <Step title="Tone mapping">
+    For HDR and RAW content, Reinhard luminance tone mapping compresses scene dynamic range into a displayable range. This stage runs only when the **Tone mapped** display render intent is active; standard SDR content can bypass it.
+  </Step>
+  <Step title="Display transform">
+    The working image is converted from Linear Rec.2020 to the target display color space (Linear sRGB for the current release). This is always the final stage — display conversion never happens earlier in the pipeline.
+  </Step>
+</Steps>
+
+## The edit recipe
+
+Every adjustment you make is recorded in an `EditRecipe` struct. Today the recipe holds a single field:
+
+```rust
+pub struct EditRecipe {
+    pub exposure_ev: f32,
+}
+```
+
+As Extents grows, every new control — contrast, saturation, white balance, crop — will be added to this struct. The recipe is the authoritative record of all your creative decisions for a given image. It is embedded inside the sidecar file and loaded back automatically when you reopen the image.
+
+## Sidecar files
+
+The recipe is persisted in a `.exts` sidecar file stored in the same directory as your original. The sidecar is a versioned JSON document, written atomically to prevent corruption. A `version` field in the sidecar schema allows future releases to migrate older files forward without data loss.
+
+## AI features
+
+Extents is designed to integrate AI assistance from the ground up. Subject masking and generative fill are planned for a future phase of development. These features will be implemented as additional pipeline stages that feed into the same recipe-based, non-destructive workflow described above.
+
+<Note>
+  Editing features are in active development. The current release focuses on GPU rendering and file browsing. The exposure control is functional; all other adjustment sliders visible in the edit panel are placeholders connected to future pipeline stages. See the [roadmap](/contributing/roadmap) for the full plan.
+</Note>
+
+## Explore editing
+
+<CardGroup cols={2}>
+  <Card title="Basic adjustments" icon="sun" href="/editing/basic-adjustments">
+    Exposure and display render intent — the two live controls available today.
+  </Card>
+  <Card title="Sidecar files" icon="file-code" href="/editing/sidecar-files">
+    How `.exts` files are structured, written, and loaded.
+  </Card>
+  <Card title="Ratings and flags" icon="star" href="/editing/annotations">
+    Annotate images with star ratings and pick/reject flags for culling.
+  </Card>
+  <Card title="Processing pipeline" icon="pipe-section" href="/architecture/processing-pipeline">
+    The full technical specification for each pipeline stage.
+  </Card>
+</CardGroup>

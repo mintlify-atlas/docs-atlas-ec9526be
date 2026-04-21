@@ -1,0 +1,154 @@
+---
+title: "Contribute to Extents: setup, workflow, and code style"
+description: "Everything you need to set up a local dev environment, follow code style, and open a pull request against the Extents open-source repository."
+---
+
+Extents is an open-source project and contributions of all kinds are welcome — from small bug fixes to large feature work. The project is built on Tauri, with a Rust/wgpu core and a React + TypeScript frontend, so familiarity with either side of the stack is enough to get started. Before diving in, check the open issues on GitHub to understand what's already in progress and avoid duplicate effort.
+
+<Note>
+  Extents is moving fast. The core architecture and code quality are subject to change until the project reaches a more stable point. If you plan to take on a large piece of work, open a discussion or comment on an existing issue first so your effort isn't invalidated by an in-flight refactor.
+</Note>
+
+## Prerequisites
+
+Before cloning, make sure you have the following installed:
+
+- **Node.js and npm** — [nodejs.org](https://nodejs.org/)
+- **Rust and Cargo** — install via `rustup`: [rustup.rs](https://rustup.rs/)
+- **Tauri system dependencies** — follow the official Tauri v2 prerequisites guide for your OS: [v2.tauri.app/start/prerequisites](https://v2.tauri.app/start/prerequisites)
+
+## Contribution workflow
+
+<Steps>
+  <Step title="Fork the repository">
+    Fork [github.com/OODemi52/extents](https://github.com/OODemi52/extents) to your own GitHub account using the **Fork** button at the top right of the repository page.
+  </Step>
+
+  <Step title="Clone your fork">
+    Clone your fork locally and navigate into the project directory:
+
+    ```bash
+    git clone https://github.com/<your-username>/extents.git
+    cd extents
+    ```
+  </Step>
+
+  <Step title="Install dependencies">
+    Install the Node.js packages:
+
+    ```bash
+    npm install
+    ```
+  </Step>
+
+  <Step title="Create a feature branch">
+    Always work on a dedicated branch rather than directly on `main`:
+
+    ```bash
+    git checkout -b feature/your-feature
+    ```
+
+    Use `fix/` as the prefix for bug fixes and `chore/` for maintenance work.
+  </Step>
+
+  <Step title="Start the development server">
+    Launch the app in development mode. This compiles the Rust backend and the Vite/React frontend together and supports hot-reloading on both sides:
+
+    ```bash
+    npm run tauri dev
+    ```
+
+    Frontend-only changes (no Rust code) can be previewed faster with:
+
+    ```bash
+    npm run dev
+    ```
+  </Step>
+
+  <Step title="Make your changes and lint">
+    Edit the code, then run ESLint (with auto-fix enabled) before committing:
+
+    ```bash
+    npm run lint
+    ```
+
+    Fix any remaining warnings before pushing. The linter enforces TypeScript, React hooks, import order, Prettier formatting, and accessibility rules — see the code style section below for details.
+  </Step>
+
+  <Step title="Commit and push">
+    Commit with a clear, descriptive message and push to your fork:
+
+    ```bash
+    git commit -m "Add live histogram panel to editing sidebar"
+    git push origin feature/your-feature
+    ```
+  </Step>
+
+  <Step title="Open a pull request">
+    Go to the original repository on GitHub and open a pull request from your branch against `main`. Describe what the PR does, link any related issues, and include screenshots if the change is visual.
+  </Step>
+</Steps>
+
+## Building for production
+
+To produce a production bundle, compile the TypeScript and Vite frontend first, then invoke the Tauri bundler:
+
+```bash
+npm run build
+npm run tauri build
+```
+
+The output binary and installer packages are placed in `src-tauri/target/release/bundle/`.
+
+## Code style
+
+<CardGroup cols={2}>
+  <Card title="TypeScript / React frontend" icon="code">
+    ESLint (v9 flat config) with Prettier integration. Rules enforce import ordering, unused-import removal, JSX prop sorting, and accessibility lints. Run `npm run lint` to auto-fix what can be fixed automatically.
+  </Card>
+  <Card title="Rust backend" icon="rust">
+    Follow standard Rust idioms and run `cargo clippy` before submitting. The backend lives in `src-tauri/` and handles file-system indexing, the wgpu rendering engine, and the sidecar (.exts) persistence layer.
+  </Card>
+</CardGroup>
+
+Key ESLint rules applied to all `.ts` and `.tsx` files:
+
+- `no-console` — warns on `console.*` calls; remove before merging
+- `unused-imports/no-unused-imports` — unused imports are flagged
+- `import/order` — imports must be grouped (type → builtin → external → internal → parent → sibling → index) with newlines between groups
+- `react/jsx-sort-props` — JSX props must be sorted alphabetically (callbacks last, shorthand first)
+- `prettier/prettier` — formatting differences are reported as warnings
+
+## Reporting issues
+
+Use [GitHub Issues](https://github.com/OODemi52/extents/issues) for both bugs and feature requests. Two templates are provided:
+
+- **Bug report** — prefix the title with `[BUG]`. Include steps to reproduce, expected vs. actual behavior, your OS, and the Extents version.
+- **Feature request** — prefix the title with `[FEATURE]`. Describe the solution you want and why it's needed.
+
+<AccordionGroup>
+  <Accordion title="What areas need help right now?">
+    The following areas map directly to open roadmap items and are good places to start:
+
+    - **File browsing UI** — connecting the backend file-system indexing logic to the frontend grid/panel components (Phase 1)
+    - **Thumbnail performance** — optimizing image loading and thumbnail generation for large libraries (Phase 1)
+    - **UI polish** — building out a robust, modern, and intuitive interface on top of HeroUI and Tailwind (Phase 1)
+    - **Non-destructive editing pipeline** — the foundational data flow for applying edits without modifying original files (Phase 2)
+    - **Basic image adjustments** — Exposure, Contrast, Saturation, and similar sliders wired through the wgpu renderer (Phase 2)
+    - **Cropping and rotation tools** — interactive crop handles and rotation controls (Phase 2)
+    - **History panel** — tracking and displaying edit history per image (Phase 2)
+    - **AI integration** — research and groundwork for a local AI model runner for privacy-focused features such as smart subject masking and generative fill (Phase 3)
+  </Accordion>
+
+  <Accordion title="How do I know if my PR is a good fit?">
+    Check the roadmap and open issues before starting. If your idea isn't covered, open a feature-request issue with the `[FEATURE]` prefix and wait for feedback before investing significant time. For bug fixes and small improvements, a PR is welcome without prior discussion.
+  </Accordion>
+
+  <Accordion title="Do I need to write tests?">
+    The project does not yet have a formal test suite. If you are adding a self-contained utility, a unit test is appreciated but not currently required. This will likely change as the project matures — watch the open issues for updates on testing infrastructure.
+  </Accordion>
+</AccordionGroup>
+
+<Tip>
+  Give the repository a star if you find it useful — it helps with visibility and signals interest in specific roadmap items.
+</Tip>

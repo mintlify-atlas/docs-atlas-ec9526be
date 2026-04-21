@@ -1,0 +1,88 @@
+---
+title: "What is Extents? AI-native open source photo editor"
+description: "Extents is a desktop photo editor built on Rust, wgpu, and Tauri with a scene-referred GPU pipeline and AI editing planned from the ground up."
+---
+
+Extents is a modern, high-performance photo editor and browser for photographers and creatives. It pairs a `wgpu`-based GPU rendering engine written in Rust with a reactive React frontend delivered through Tauri, making it a fully native desktop application on macOS, Windows, and Linux. The project is in active early development, with Phase 1 focused on building a solid file-browsing and rendering foundation before moving on to editing tools and AI-assisted features.
+
+## Key features
+
+Extents is built around a set of core capabilities that will grow with each phase of development.
+
+<CardGroup cols={2}>
+  <Card title="GPU rendering" icon="microchip">
+    The `wgpu`-based rendering backend draws images directly on the GPU using a scene-referred pipeline with LUT-accelerated display math, keeping previews accurate and fast.
+  </Card>
+  <Card title="RAW file support" icon="camera">
+    Powered by the `rawler` crate, Extents decodes a wide range of RAW formats alongside standard raster types — no third-party plugins required.
+  </Card>
+  <Card title="Non-destructive editing" icon="sliders">
+    Edit recipes are stored in versioned `.exts` sidecar files saved atomically alongside your originals, so your source files are never modified.
+  </Card>
+  <Card title="EXIF metadata" icon="tag">
+    EXIF data is extracted and indexed into a local SQLite database using `kamadak-exif`, making metadata available to the UI without re-reading every file on every launch.
+  </Card>
+  <Card title="Scene-referred pipeline" icon="sun">
+    Display uniforms — including the live exposure slider — are pushed through the renderer as GPU uniforms, keeping adjustments in a linear light working space before tone-mapping.
+  </Card>
+  <Card title="Virtualised gallery" icon="image">
+    The photo grid uses `@tanstack/react-virtual` to render only the thumbnails that are on screen, so folders with thousands of images stay responsive.
+  </Card>
+</CardGroup>
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Desktop framework | [Tauri](https://tauri.app/) v2 |
+| Rendering engine | [Rust](https://www.rust-lang.org/) + [wgpu](https://wgpu.rs/) |
+| Frontend | [React](https://react.dev/) 18 + [Vite](https://vitejs.dev/) |
+| UI components | [HeroUI](https://heroui.com/) |
+| Styling | [Tailwind CSS](https://tailwindcss.com/) v4 |
+| State management | [Zustand](https://zustand-demo.pmnd.rs/) |
+| Data fetching | [TanStack Query](https://tanstack.com/query) |
+| Database | SQLite via `rusqlite` (bundled) |
+| EXIF parsing | `kamadak-exif` |
+| RAW decoding | `rawler` |
+
+## Project status
+
+Extents is currently in **Phase 1** of a four-phase roadmap. The focus right now is file-system indexing, photo browsing, and the GPU rendering foundation.
+
+<Note>
+  This is early-stage software. The core architecture and internal APIs are subject to change until the project reaches a more stable point. Breaking changes between versions are expected.
+</Note>
+
+### Roadmap overview
+
+**Phase 1 — Foundation (in progress)**
+- GPU `wgpu` rendering backend — complete
+- Core UI layout and components — complete
+- Performant file-system indexing and photo browsing
+- Full backend-to-frontend file browser integration
+- Thumbnail generation performance improvements
+
+**Phase 2 — Core editing suite**
+Non-destructive editing pipeline, basic adjustments (exposure, contrast, saturation), crop/rotate, and edit history.
+
+**Phase 3 — AI-powered features**
+Local AI model runner for privacy-focused tools: smart subject masking, generative fill, and more.
+
+**Phase 4 — TBD**
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Install Extents" icon="wrench" href="/installation">
+    Build Extents from source on macOS, Windows, or Linux.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Open a folder, browse your photos, and make your first edit.
+  </Card>
+  <Card title="Contributing" icon="code-pull-request" href="https://github.com/OODemi52/extents">
+    Fork the repo and open a pull request on GitHub.
+  </Card>
+  <Card title="Changelog" icon="clock-rotate-left" href="https://github.com/OODemi52/extents/blob/main/CHANGELOG.md">
+    See what has changed in each release.
+  </Card>
+</CardGroup>

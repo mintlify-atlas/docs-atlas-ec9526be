@@ -1,80 +1,71 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quickstart: open, browse, and view photos in Extents"
+description: "Launch Extents, open a folder of photos, browse the gallery, click an image to view it, and adjust exposure — your first end-to-end workflow in five steps."
 ---
 
-## Get started in three steps
+This guide walks you through the core workflow in Extents from the moment the window opens. It assumes you have already built and launched the application. If you have not done that yet, start with the [installation guide](/installation).
 
-Get your documentation site running locally and make your first customization.
+<Tip>
+  Extents supports a wide range of file formats. Standard raster formats include **jpg**, **jpeg**, **png**, **gif**, **bmp**, **tif**, **tiff**, and **webp**. RAW formats include **3fr**, **ari**, **arw**, **cr2**, **cr3**, **crm**, **crw**, **dcr**, **dcs**, **dng**, **erf**, **fff**, **iiq**, **kdc**, **mef**, **mos**, **mrw**, **nef**, **nrw**, **orf**, **ori**, **pef**, **qtk**, **raf**, **rw2**, **rwl**, **srw**, and **x3f**. Files with other extensions are silently skipped during folder scans.
+</Tip>
 
-### Step 1: Set up your local environment
+## Your first workflow
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+<Steps>
+  <Step title="Launch the application">
+    Start Extents from the terminal in your project directory:
 
-### Step 2: Deploy your changes
+    ```bash
+    npm run tauri dev
+    ```
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    The Extents window opens with a transparent title bar and a dark interface. On the left is the **sidebar file browser**, which is where you will navigate to a folder of photos. The centre area is empty until you select a folder.
+  </Step>
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+  <Step title="Open a folder">
+    In the sidebar file browser on the left, locate the folder picker control and click it to open the native OS folder selection dialog. Navigate to a directory that contains photos in any of the supported formats and confirm your selection.
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    Extents starts an asynchronous folder scan. Files are emitted to the UI in batches of 64 as they are discovered, so the gallery begins populating immediately — you do not have to wait for the entire folder to finish scanning before you can start browsing.
 
-### Step 3: Go live
+    <Note>
+      Only files with supported extensions are included in the scan. Folders are not scanned recursively in Phase 1 — only the top-level contents of the selected directory are shown.
+    </Note>
+  </Step>
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+  <Step title="Browse the gallery grid">
+    Once the folder scan begins, images appear in the **gallery grid** in the main content area. Files are sorted alphabetically (case-insensitive). The grid is virtualised, so scrolling through large folders stays smooth regardless of how many images are present.
 
-## Next steps
+    EXIF metadata is indexed in the background into a local SQLite database as the scan runs. This happens without blocking the UI, so you can start browsing while metadata is still being processed.
+  </Step>
 
-Now that you have your docs running, explore these key features:
+  <Step title="Open an image in the viewer">
+    Click any thumbnail in the gallery grid to open it in the **interaction viewport** — the full-resolution image view. Extents sends the image to the `wgpu` rendering backend, which decodes it (using `rawler` for RAW files, or the `image` crate for standard formats), uploads it as a GPU texture, and renders it through the display pipeline.
 
-<CardGroup cols={2}>
+    The image is displayed in a scene-referred linear working space. The display shader applies tone-mapping and any active adjustments before presenting the final pixels to the window.
+  </Step>
 
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
+  <Step title="Adjust exposure in the edit panel">
+    With an image open in the viewer, find the **edit panel** — the panel containing image adjustment controls. Drag the **Exposure** slider left or right.
 
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
+    Each slider movement pushes updated display uniforms directly to the GPU renderer in real time. The change is visible immediately in the viewport without any delay. The adjustment is stored in a versioned `.exts` sidecar file saved alongside your original image. Your source file is never modified.
 
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
+    <Note>
+      The `.exts` sidecar is written atomically — the file is fully written to a temporary path before being renamed into place, so an interrupted save will not corrupt your edit recipe.
+    </Note>
+  </Step>
+</Steps>
 
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
+## Interface overview
 
-</CardGroup>
+| Area | What it does |
+|---|---|
+| Sidebar file browser | Folder navigation and folder selection dialog |
+| Gallery grid | Virtualised thumbnail view of all supported images in the selected folder |
+| Interaction viewport | Full GPU-rendered image view, updates live as you adjust parameters |
+| Edit panel | Sliders and controls for non-destructive image adjustments (e.g. Exposure) |
 
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>
+## What to try next
+
+- Open a folder containing RAW files (`.arw`, `.cr3`, `.nef`, `.raf`, `.dng`, etc.) to verify RAW decoding works on your system.
+- Open the same image in the viewer, adjust the exposure, close the image, and reopen it — the `.exts` sidecar will restore your edit recipe.
+- Check the [contributing guide](/contributing/guide) if you want to work on the codebase, or [open an issue](https://github.com/OODemi52/extents/issues) on GitHub to report a bug.

@@ -1,0 +1,88 @@
+---
+title: "Sidecar files (.exts): how Extents saves your edits"
+description: "Every edit is stored in a versioned .exts sidecar beside your original. The original is never modified; sidecars are atomically written to prevent corruption."
+---
+
+A sidecar file is a small JSON document that Extents stores in the same directory as your original photo. Its file extension is `.exts` — for example, `IMG_1234.jpg` gets a companion `IMG_1234.exts`. The sidecar holds your complete edit recipe: every adjustment you have applied to that image. The original file is never read in write mode and never altered.
+
+## Sidecar file structure
+
+The sidecar schema is defined in `src-tauri/src/core/sidecar.rs`. A saved file looks like this:
+
+```json
+{
+  "version": 1,
+  "process_version": 1,
+  "updated_at": "2025-09-12T14:23:05Z",
+  "app": {
+    "name": "Extents",
+    "version": "0.0.4"
+  },
+  "source": {
+    "path_hint": "/Users/alex/Photos/2025/IMG_1234.jpg"
+  },
+  "recipe": {
+    "exposure_ev": 0.75
+  }
+}
+```
+
+| Field | Description |
+|---|---|
+| `version` | Sidecar schema version. Currently `1`. Used for future migrations. |
+| `process_version` | Processing pipeline version. Currently `1`. Allows Extents to detect when a recipe was created under a different pipeline and re-render accordingly. |
+| `updated_at` | RFC 3339 UTC timestamp of the last save. |
+| `app.name` | The application name as compiled into the binary. |
+| `app.version` | The application version that last wrote this file. |
+| `source.path_hint` | The absolute path of the source image at save time. Informational only — Extents resolves the sidecar by path convention, not by this field. |
+| `recipe` | The `EditRecipe` containing all user adjustments. |
+
+## How loading works
+
+When you select an image in the gallery, Extents looks for a `.exts` file with the same base name in the same directory. The lookup is by convention — Extents replaces the image's extension with `exts` using `Path::with_extension("exts")`.
+
+- **Sidecar found**: the JSON is parsed, the recipe is extracted, and the renderer is updated with the stored adjustments. You see the image exactly as you left it.
+- **No sidecar found**: a default sidecar is constructed in memory with an `EditRecipe` that has `exposure_ev: 0.0` (no adjustments). Nothing is written to disk until you make a change.
+
+## How saving works
+
+Extents writes sidecars atomically to prevent partial writes from leaving a corrupt file on disk.
+
+<Steps>
+  <Step title="Serialize">
+    The sidecar struct — including refreshed `updated_at`, `app.name`, and `app.version` metadata — is serialized to pretty-printed JSON.
+  </Step>
+  <Step title="Write to a temporary file">
+    The JSON is written to a hidden temporary file in the same directory: `.IMG_1234.exts.tmp`. The file is flushed and synced to disk with `file.flush()` and `file.sync_all()` before proceeding.
+  </Step>
+  <Step title="Atomic rename">
+    The temporary file is renamed to the final sidecar path using `fs::rename`. On POSIX systems this is a single atomic syscall — there is no window during which the sidecar could be partially written or absent.
+  </Step>
+</Steps>
+
+In the frontend, saves are debounced: after 750 ms with no further changes, the pending sidecar is flushed. If you navigate to another image before the debounce fires, the save is triggered immediately so no edits are lost.
+
+## Versioning and migrations
+
+Both `version` (schema version) and `process_version` (pipeline version) are stored in every sidecar. The schema version allows future releases to detect older files and migrate their structure. The process version allows Extents to know whether a recipe was authored against a different pipeline revision — useful when new pipeline stages change how an edit value is interpreted.
+
+<Warning>
+  Moving or renaming an original image will disconnect it from its sidecar. Extents locates sidecars by replacing the image's file extension with `exts` in the same directory. If you move `IMG_1234.jpg` to a new folder, move `IMG_1234.exts` alongside it to preserve your edits.
+</Warning>
+
+## FAQ
+
+<AccordionGroup>
+  <Accordion title="What happens if I delete the sidecar?">
+    Extents will treat the image as unadjusted. The next time you open the image, it constructs a default in-memory recipe with no adjustments applied. Your original image is unchanged — only the edits recorded in the sidecar are lost. If you make a new adjustment, a fresh sidecar will be written.
+  </Accordion>
+  <Accordion title="Can I copy sidecars between machines?">
+    Yes, as long as you copy the sidecar to the same directory as the original image on the destination machine and give it the same base name with a `.exts` extension. Extents resolves sidecars purely by file-system convention. The `source.path_hint` field in the sidecar is informational and is not used for lookup, so path differences between machines do not matter.
+  </Accordion>
+  <Accordion title="Is the sidecar format stable?">
+    The current sidecar schema is version 1 and the processing pipeline is version 1. Both version numbers are stored in the file explicitly so that future releases can perform migrations. Until Extents reaches a stable 1.0 release, the schema may change in breaking ways between versions.
+  </Accordion>
+  <Accordion title="Can I edit the sidecar file manually?">
+    The sidecar is plain JSON, so a text editor can modify it. Be careful: Extents will overwrite the file the next time you adjust the image and save. If you manually set `exposure_ev` to a value outside the slider range, the stored value will be loaded and applied but the slider will be clamped to its UI range (−5 to +5 EV).
+  </Accordion>
+</AccordionGroup>

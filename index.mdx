@@ -1,97 +1,65 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Extents: Open source AI-native desktop photo editor"
+description: "Extents is a high-performance desktop photo editor built on Rust, wgpu, and Tauri, with a scene-referred GPU pipeline and AI editing planned from the ground up."
 ---
 
-## Setting up
+Extents is an open-source desktop photo editor built for photographers and creatives who want speed, precision, and AI-assisted workflows — without sacrificing privacy or control. Its core is a scene-referred image processing pipeline running on a `wgpu`-powered GPU renderer, paired with a fluid React UI delivered via Tauri.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Introduction" icon="book-open" href="/introduction">
+    Learn what Extents is, what it can do today, and where it's headed.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Installation" icon="download" href="/installation">
+    Build Extents from source on macOS, Windows, or Linux.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Open your first folder, browse photos, and view an image in minutes.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Editing overview" icon="sliders" href="/editing/overview">
+    Understand the non-destructive editing workflow and sidecar system.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What's inside
 
-Everything you need to create world-class documentation.
+<CardGroup cols={2}>
+  <Card title="File browser" icon="folder-open" href="/features/file-browser">
+    Navigate your file system and scan photo directories with fast tree indexing.
+  </Card>
+  <Card title="Gallery" icon="grid-2" href="/features/gallery">
+    Virtualized photo grid with parallel thumbnail generation and prefetching.
+  </Card>
+  <Card title="Image viewer" icon="image" href="/features/viewer">
+    GPU-accelerated viewport with pan, zoom, and real-time display controls.
+  </Card>
+  <Card title="Basic adjustments" icon="sun" href="/editing/basic-adjustments">
+    Exposure and scene-linear controls wired directly into the GPU renderer.
+  </Card>
+  <Card title="Sidecar files" icon="file-code" href="/editing/sidecar-files">
+    Non-destructive edits stored in versioned `.exts` sidecar files beside your originals.
+  </Card>
+  <Card title="Annotations" icon="star" href="/editing/annotations">
+    Rate and flag images to curate and filter your library.
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## How the technology fits together
 
-## Need inspiration?
+<CardGroup cols={2}>
+  <Card title="Processing pipeline" icon="pipe-section" href="/architecture/processing-pipeline">
+    Scene-referred pipeline in Linear Rec.2020 / Float32 from ingest to display.
+  </Card>
+  <Card title="wgpu renderer" icon="microchip" href="/architecture/renderer">
+    Real-time GPU rendering at up to 60 FPS with a WGSL shader pipeline.
+  </Card>
+  <Card title="Architecture overview" icon="diagram-project" href="/architecture/overview">
+    How the Rust backend, wgpu renderer, and React frontend connect via Tauri.
+  </Card>
+  <Card title="Data layer" icon="database" href="/architecture/data-layer">
+    SQLite-backed EXIF cache, thumbnail cache, and sidecar persistence.
+  </Card>
+</CardGroup>
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Note>
+  Extents is in early development. Phase 1 (file browsing and GPU rendering) is actively being built. Editing controls and AI features are planned for subsequent phases. See the [roadmap](/contributing/roadmap) for details.
+</Note>

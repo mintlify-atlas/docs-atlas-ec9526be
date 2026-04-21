@@ -1,0 +1,86 @@
+---
+title: "Extents development roadmap: planned phases and progress"
+description: "A phase-by-phase breakdown of what has shipped, what is in progress, and what is planned for Extents — the open-source AI-native photo editor."
+---
+
+Extents is being built in phases, starting with a solid file-browsing and rendering foundation before layering in the editing suite and AI-powered features. The items below reflect the current plan as described in the repository. Progress is tracked publicly on GitHub.
+
+<Note>
+  This roadmap is tentative and subject to change. The project is moving fast and core architecture decisions may shift before a stable release. Check open issues and recent releases for the most up-to-date picture of what is actively being worked on.
+</Note>
+
+## Recent releases
+
+The latest release is **v0.0.4** (2026-04-17). Key changes shipped in this version:
+
+- **Live exposure slider** — exposure uniform updates are wired through the renderer display pipeline and update in real time as the slider moves
+- **Versioned sidecar loading** — `.exts` sidecar files are now loaded with version awareness and saved atomically, preventing partial-write corruption
+- **Working-space GPU textures** — live image rendering now operates on working-space GPU textures with correct shader display math rather than processing on CPU
+- **Unified sidecar state sync** — a single command syncs the entire sidecar state to the renderer, replacing per-field update calls
+- **Performance** — LUTs for light conversion are now used in both normalization and display; SDR display was collapsed into one pass
+
+Earlier releases established the wgpu rendering backend (v0.0.1), bundled rusqlite for local indexing (v0.0.2), and fixed renderer initialization with a correct default clear color (v0.0.3).
+
+---
+
+## Phase 1: Foundation — performant file explorer and UI
+
+The goal of Phase 1 is a fast, reliable file browser with a high-performance rendering backend and a solid UI foundation to build on.
+
+<AccordionGroup>
+  <Accordion title="Phase 1 items" defaultOpen>
+    - [x] **High-performance wgpu rendering backend** — the GPU-accelerated image display pipeline is implemented and shipping
+    - [x] **Core UI components and layout** — the primary layout, panels, and HeroUI component structure are in place
+    - [ ] **Performant file system indexing and photo browsing** — fast directory scanning and database-backed photo indexing *(in progress)*
+    - [ ] **Fully connect backend file browsing logic to the UI** — wire the indexing backend to the frontend grid and folder-panel components
+    - [ ] **Performance enhancements for image loading and thumbnail generation** — optimize decode throughput and thumbnail cache for large libraries
+    - [ ] **Robust, modern, intuitive UI** — refine the interface to be polished, pleasant, and accessible
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Phase 2: Core editing suite
+
+Phase 2 introduces non-destructive image editing, giving photographers the tools they need for everyday adjustments.
+
+<AccordionGroup>
+  <Accordion title="Phase 2 items">
+    - [ ] **Non-destructive editing pipeline** — a data model and processing graph that applies edits on top of originals without modifying source files; edits are persisted in `.exts` sidecar files
+    - [ ] **Basic image adjustments** — Exposure, Contrast, Saturation, and related sliders wired through the wgpu renderer uniforms (the exposure uniform infrastructure from v0.0.4 is the foundation for this work)
+    - [ ] **Cropping and rotation tools** — interactive crop handles and freeform/constrained rotation controls
+    - [ ] **History panel** — per-image edit history with undo/redo support and a visual timeline
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Phase 3: AI-powered features
+
+Phase 3 integrates AI tooling directly into the editing workflow, with a privacy-first approach using local model inference.
+
+<AccordionGroup>
+  <Accordion title="Phase 3 items">
+    - [ ] **Local AI model runner** — integrate a local inference runtime so AI features run on-device without sending photos to external servers
+    - [ ] **Advanced AI tools** — smart subject masking, generative fill, and other AI-assisted editing capabilities built on top of the local runner
+  </Accordion>
+</AccordionGroup>
+
+<Note>
+  A core design principle for Phase 3 is that AI features should complement the photographer's workflow rather than interrupt it. The local runner ensures that privacy-sensitive images never leave the user's machine.
+</Note>
+
+---
+
+## Phase 4: TBD
+
+Phase 4 is not yet scoped. As Phases 1–3 progress, the direction for Phase 4 will be shaped by community feedback, open issues, and the state of the broader ecosystem.
+
+<CardGroup cols={2}>
+  <Card title="View open issues" icon="circle-dot" href="https://github.com/OODemi52/extents/issues">
+    Browse GitHub Issues to see what is actively being discussed, triaged, or worked on right now.
+  </Card>
+  <Card title="Contribute" icon="code-pull-request" href="/contributing/guide">
+    Ready to help move the roadmap forward? The contribution guide covers setup, workflow, and where help is most needed.
+  </Card>
+</CardGroup>

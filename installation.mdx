@@ -1,0 +1,129 @@
+---
+title: "Install Extents: build the app from source on any OS"
+description: "Set up Node.js, Rust, and the Tauri prerequisites for your OS, then clone and run Extents in development mode with a single command."
+---
+
+Extents is distributed as source code and must be built locally. The build compiles a Rust backend (the rendering engine and Tauri shell) and a TypeScript/React frontend, then bundles them into a native desktop application. The process takes around five to ten minutes on a modern machine, mostly waiting for Rust to compile on the first run.
+
+<Note>
+  Extents uses `wgpu` for GPU-accelerated rendering. Your system must support WebGPU — this means a relatively modern GPU and driver. Most machines from 2018 onward with up-to-date drivers will work. Older integrated graphics or outdated drivers may not.
+</Note>
+
+## Prerequisites
+
+You need three things installed before cloning the repository:
+
+1. **Node.js** — the frontend build toolchain runs on Node. Download from [nodejs.org](https://nodejs.org/).
+2. **Rust and Cargo** — the Tauri shell and rendering engine are written in Rust. Install via `rustup` at [rustup.rs](https://rustup.rs/).
+3. **Tauri platform prerequisites** — each OS needs a small set of native libraries and build tools. Follow the steps for your OS below.
+
+<Tabs>
+  <Tab title="macOS">
+    Tauri on macOS requires Xcode Command Line Tools. If you have not already installed them, run:
+
+    ```bash
+    xcode-select --install
+    ```
+
+    You do not need the full Xcode IDE. The command-line tools provide the C compiler and linker that Cargo needs to build native dependencies.
+
+    Refer to the official Tauri prerequisites guide for any additional steps: [v2.tauri.app/start/prerequisites](https://v2.tauri.app/start/prerequisites).
+  </Tab>
+  <Tab title="Windows">
+    Tauri on Windows requires the **Microsoft C++ Build Tools** (or Visual Studio with the "Desktop development with C++" workload) and the **WebView2** runtime.
+
+    - **Build Tools**: Download from [visualstudio.microsoft.com/visual-cpp-build-tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). Select "Desktop development with C++" during install.
+    - **WebView2**: Comes pre-installed on Windows 10 (1803+) and Windows 11. If missing, download from [developer.microsoft.com/microsoft-edge/webview2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
+
+    Refer to the official guide for the full checklist: [v2.tauri.app/start/prerequisites](https://v2.tauri.app/start/prerequisites).
+  </Tab>
+  <Tab title="Linux">
+    Tauri on Linux requires a set of system libraries. On Debian/Ubuntu-based distributions:
+
+    ```bash
+    sudo apt update
+    sudo apt install libwebkit2gtk-4.1-dev \
+      build-essential \
+      curl \
+      wget \
+      file \
+      libssl-dev \
+      libayatana-appindicator3-dev \
+      librsvg2-dev
+    ```
+
+    For Arch, Fedora, or other distributions, see the official guide for the equivalent packages: [v2.tauri.app/start/prerequisites](https://v2.tauri.app/start/prerequisites).
+  </Tab>
+</Tabs>
+
+## Installation
+
+<Steps>
+  <Step title="Clone the repository">
+    Clone the Extents repository from GitHub:
+
+    ```bash
+    git clone https://github.com/OODemi52/extents.git
+    ```
+  </Step>
+
+  <Step title="Navigate into the project directory">
+    ```bash
+    cd extents
+    ```
+  </Step>
+
+  <Step title="Install frontend dependencies">
+    The project uses yarn as its package manager (declared in `package.json` via the `packageManager` field). Run the standard npm install command, which will delegate to yarn if it is available, or install with yarn directly:
+
+    <CodeGroup>
+
+    ```bash npm
+    npm install
+    ```
+
+    ```bash yarn
+    yarn install
+    ```
+
+    </CodeGroup>
+
+    This installs the React frontend dependencies, the Tauri CLI, and all other JavaScript tooling.
+  </Step>
+
+  <Step title="Start the development build">
+    Launch Extents in development mode. This command compiles the Rust backend, starts the Vite dev server for the frontend, and opens the desktop window:
+
+    ```bash
+    npm run tauri dev
+    ```
+
+    The first run will take several minutes as Cargo compiles all Rust dependencies from scratch. Subsequent runs are significantly faster due to incremental compilation. The frontend supports hot-reloading — changes to TypeScript/React files reflect immediately without restarting the Rust process.
+  </Step>
+</Steps>
+
+## What happens during `npm run tauri dev`
+
+The `tauri dev` command (defined in `package.json` as `"tauri": "tauri"`) does the following:
+
+1. Runs `npm run dev` (the `beforeDevCommand` in `tauri.conf.json`) to start the Vite development server on `http://localhost:5173`.
+2. Compiles the Rust crate in `src-tauri/` using `cargo build`.
+3. Launches the compiled native binary, which loads the frontend from the Vite dev server.
+
+<Warning>
+  Do not close the terminal running `npm run tauri dev`. Closing it terminates both the Vite dev server and the native process. The application window will close too.
+</Warning>
+
+## Minimum Rust version
+
+The `src-tauri/Cargo.toml` specifies `rust-version = "1.77.2"`. Make sure your installed toolchain meets this requirement:
+
+```bash
+rustc --version
+```
+
+If you installed Rust via `rustup`, you can update to the latest stable release with:
+
+```bash
+rustup update stable
+```

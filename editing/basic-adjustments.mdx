@@ -1,0 +1,93 @@
+---
+title: "Basic image adjustments: exposure and tone mapping"
+description: "Adjust image brightness in scene-linear light with EV-based exposure, and choose between SDR clip and Reinhard tone mapping for HDR and RAW content."
+---
+
+The basic adjustments panel is the primary place to edit an image's brightness and tonal rendering. Changes you make here are applied immediately by the GPU renderer — no re-decode of the original file happens, and the on-screen result updates in real time. When you move to another image or close the app, the adjustments are saved to the image's sidecar file automatically.
+
+## Exposure
+
+The **Exposure** slider adjusts brightness in the scene-linear domain — the stage in the pipeline where image data is still in Linear Rec.2020 / Float32 and physically meaningful.
+
+The slider range is **−5 EV to +5 EV**. A value of `0.0` leaves the image unchanged. Positive values brighten; negative values darken.
+
+Internally the GPU shader multiplies every pixel's color by `exp2(exposure_ev)`:
+
+```wgsl
+fn apply_exposure(color: vec3<f32>, exposure_ev: f32) -> vec3<f32> {
+  return color * exp2(exposure_ev);
+}
+```
+
+Because the multiplication happens in linear light before any gamma or tone-mapping transform, it faithfully preserves the physical relationship between scene luminance values — a +1 EV adjustment doubles luminance, exactly as opening the aperture by one stop would.
+
+<Note>
+  Adjustments that operate in linear light, like exposure, maintain physical accuracy: equal EV steps produce equal perceptual jumps in brightness across the tonal range. This is the reason the pipeline keeps image data in scene-linear space for as long as possible before the display transform.
+</Note>
+
+The exposure value is read from the active sidecar's recipe (`sidecar.recipe.exposure_ev`) and written back to it whenever you move the slider. The renderer receives the updated value through its `DisplayParamsUniforms` uniform buffer and re-renders without touching the decoded image data.
+
+## Display render intent
+
+The **display render intent** controls how the scene-linear working image is converted for display. There are two modes:
+
+<Tabs>
+  <Tab title="SDR / Clip">
+    The working image is converted directly from Linear Rec.2020 to Linear sRGB using a 3×3 matrix transform, then clamped to [0, 1]. Colors that fall outside the sRGB gamut are clipped.
+
+    This mode is appropriate for images that are already correctly exposed for display — standard JPEGs and PNGs shot in sRGB or Rec.709.
+
+    ```wgsl
+    // display_render_intent == 0: no tone mapping, direct matrix conversion
+    fn map_working_color_to_display(color: vec3<f32>, display_render_intent: u32) -> vec3<f32> {
+      var display_domain = color;
+      // tone mapping is skipped when intent == 0
+      return clamp(
+        linear_rec2020_to_linear_srgb(display_domain),
+        vec3<f32>(0.0, 0.0, 0.0),
+        vec3<f32>(1.0, 1.0, 1.0)
+      );
+    }
+    ```
+  </Tab>
+  <Tab title="Tone mapped">
+    Before the display transform, Reinhard luminance tone mapping is applied to compress scene-referred dynamic range into the displayable range. The luminance of each pixel is mapped through `L_out = L_in / (1 + L_in)`, then the color is rescaled to preserve hue and saturation.
+
+    This mode is appropriate for HDR and RAW images where scene luminance values exceed 1.0 in linear light and would otherwise be clipped.
+
+    ```wgsl
+    fn reinhard_tone_map_luminance(luminance: f32) -> f32 {
+      return luminance / (1.0 + luminance);
+    }
+
+    fn tone_map_scene_color(color: vec3<f32>) -> vec3<f32> {
+      let scene_luminance = rec2020_luminance(color);
+      if (scene_luminance <= 0.0) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+      }
+      let mapped_luminance = reinhard_tone_map_luminance(scene_luminance);
+      let scale = mapped_luminance / scene_luminance;
+      return color * scale;
+    }
+    ```
+
+    Rec.2020 luminance coefficients used: R=0.2627, G=0.6780, B=0.0593.
+  </Tab>
+</Tabs>
+
+Switching between intents updates the renderer's uniform buffer immediately — the same decoded image data is re-displayed through a different path in the shader with no disk I/O.
+
+## How adjustments are saved
+
+Extents stores your adjustments in the sidecar recipe. Changes are debounced: after 750 ms of inactivity the sidecar is serialized and written atomically to disk. If you switch to another image before the debounce fires, the pending save is flushed first so nothing is lost.
+
+## Planned adjustments
+
+The edit panel already shows sliders for several controls that are not yet connected to the processing pipeline. These will be implemented in Phase 2 of the roadmap:
+
+- **Contrast** — perceptual-domain tonal shaping
+- **Highlights / Shadows / Whites / Blacks** — zone-targeted tonal adjustments
+- **White balance and tint** — scene-referred color temperature refinement
+- **Vibrance and saturation** — perceptual color intensity
+- **Cropping and rotation** — geometry corrections
+- **History panel** — per-image edit history with undo/redo

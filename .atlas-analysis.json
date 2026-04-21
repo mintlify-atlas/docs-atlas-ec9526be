@@ -1,0 +1,89 @@
+{
+  "projectType": "saas",
+  "projectName": "Extents",
+  "projectDescription": "An open-source, AI-native desktop photo editor built with a Rust/wgpu rendering core and a React + Tauri frontend.",
+  "theme": "willow",
+  "primaryColor": "#f4f4f4",
+  "lightColor": "#f4f4f4",
+  "darkColor": "#040404",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Core Features",
+            "pages": [
+              "features/file-browser",
+              "features/gallery",
+              "features/viewer"
+            ]
+          },
+          {
+            "group": "Editing",
+            "pages": [
+              "editing/overview",
+              "editing/basic-adjustments",
+              "editing/sidecar-files",
+              "editing/annotations"
+            ]
+          },
+          {
+            "group": "Architecture",
+            "pages": [
+              "architecture/overview",
+              "architecture/processing-pipeline",
+              "architecture/renderer",
+              "architecture/data-layer"
+            ]
+          },
+          {
+            "group": "Contributing",
+            "pages": [
+              "contributing/guide",
+              "contributing/roadmap"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "wgpu-based GPU renderer for high-performance image display",
+    "Scene-referred processing pipeline (Linear Rec.2020, Float32)",
+    "Support for RAW formats (CR2, NEF, ARW, DNG, and 30+ others) via Rawler",
+    "Non-destructive editing with .exts sidecar files",
+    "EXIF metadata extraction and display",
+    "Histogram panel with real-time updates",
+    "Virtualized photo gallery grid with thumbnail prefetching",
+    "File system browser with directory tree scanning",
+    "Image annotations: star ratings and flags",
+    "Cross-platform desktop app via Tauri (macOS, Windows, Linux)",
+    "Planned AI features: subject masking, generative fill"
+  ],
+  "publicApiSurface": [
+    "start_folder_scan(folder_path: String) -> Tauri event stream",
+    "get_file_metadata(folder_path: String) -> Vec<FileMetadata>",
+    "get_file(image_path: String) -> Result<String, String>",
+    "get_thumbnail(path: String) -> Result<String, String>",
+    "prepare_preview(path: String) -> Result<PreviewResponse, String>",
+    "get_histogram(path: String) -> Result<Histogram, String>",
+    "prefetch_thumbnails(paths: Vec<String>) -> Result<(), String>",
+    "get_exif_metadata(paths: Vec<String>) -> Result<Vec<ImageExifEntry>, String>",
+    "get_home_dir() -> Result<String, String>",
+    "get_children_dir_paths(root_dir_path, scan_level) -> Result<Vec<TreeNode>, String>",
+    "set_ratings(entries: Vec<RatingEntry>) -> Result<(), String>",
+    "set_flags(entries: Vec<FlagEntry>) -> Result<(), String>",
+    "get_annotations(paths: Vec<String>) -> Result<Vec<ImageAnnotationEntry>, String>",
+    "get_cache_size(cache_type: CacheType) -> Result<u64, String>",
+    "clear_cache(cache_type: CacheType) -> Result<(), String>"
+  ]
+}

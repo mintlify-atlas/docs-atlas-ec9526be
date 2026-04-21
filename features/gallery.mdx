@@ -1,0 +1,63 @@
+---
+title: "Photo gallery: virtualized grid with fast thumbnails"
+description: "The gallery renders your scanned photos as a responsive thumbnail grid or a horizontal filmstrip, both virtualized so large libraries stay fast."
+---
+
+After you select a folder in the file browser, Extents populates the gallery with every supported photo it found. The gallery has two view modes — a responsive thumbnail grid and a horizontal filmstrip — and both use virtualized rendering so only the rows or items currently visible in the viewport are mounted in the DOM. Libraries with thousands of photos scroll at the same frame rate as a folder with ten.
+
+## Thumbnail grid
+
+The grid lays out square thumbnails at a baseline cell size of 140 px with an 8 px gap. The number of columns is calculated from the actual container width, so the grid adapts automatically when you resize the sidebar or the window. Cells expand proportionally to fill the available width once the column count is determined.
+
+Virtualization is handled by `@tanstack/react-virtual`. The virtualizer tracks which rows are in the scroll viewport and renders only those rows plus four rows of overscan above and below. The total layout height is maintained as a single `position: relative` container so the scrollbar accurately represents the full list length.
+
+<CardGroup cols={2}>
+  <Card title="Keyboard navigation" icon="keyboard">
+    Use `ArrowLeft` and `ArrowRight` to move the selection one image at a time. `Home` jumps to the first image; `End` jumps to the last. The grid scrolls automatically to keep the selected item visible.
+  </Card>
+  <Card title="File name display" icon="text">
+    The grid can display each file's name and extension below its thumbnail. Both labels are individually toggleable in gallery preferences and persisted across sessions via `extents-gallery-preferences` in local storage.
+  </Card>
+</CardGroup>
+
+## Thumbnail generation and caching
+
+Thumbnails are generated on demand by the `get_thumbnail` backend command. The cache key for each thumbnail is a BLAKE3 hash of the file path concatenated with its modification time (as Unix seconds). This means the cached thumbnail is automatically invalidated if the file is modified — the next request for that path will generate a fresh thumbnail. Thumbnails are stored as JPEG files inside the app's cache directory under a `thumbnails/` subdirectory, so they persist between sessions.
+
+<Note>
+  The first time you open a large folder, thumbnail generation may take a moment as Extents processes files it has never seen before. Subsequent opens of the same folder are instant because the cached thumbnails are read directly from disk.
+</Note>
+
+## Thumbnail prefetching
+
+When you scroll the grid, Extents speculatively pre-generates thumbnails for images that are just outside the visible area. The grid tracks a 6-row buffer around the current viewport. After a 500 ms idle delay following each scroll event, `prefetch_thumbnails` is called with the off-screen paths in that buffer.
+
+Prefetching runs via Rayon's parallel thread pool, so multiple thumbnails are generated simultaneously without blocking the UI thread. An in-flight map prevents duplicate work: if a thumbnail is already being generated (either by an explicit request or a previous prefetch), the new prefetch request for that path is dropped.
+
+## Filmstrip view
+
+The filmstrip is a secondary view mode that renders the same image list as a horizontally scrolling strip anchored to the bottom of the viewport. It uses the same `@tanstack/react-virtual` virtualizer in horizontal mode, with an item buffer of 30 images on each side of the visible area.
+
+Item size adapts to the strip's rendered height, clamped between minimum and maximum bounds. At smaller heights the strip shows only the thumbnail (`thumb` density); as height increases it progressively reveals file metadata (`meta` density), rating badges (`rating` density), and full details (`full` density).
+
+<Tip>
+  In filmstrip mode you can use `Cmd+ArrowLeft` / `Ctrl+ArrowLeft` to jump to the first image and `Cmd+ArrowRight` / `Ctrl+ArrowRight` to jump to the last.
+</Tip>
+
+## Clicking an image
+
+Clicking any thumbnail in the grid or filmstrip selects that image. Selection updates the viewer immediately to load and display the full-resolution preview for that file. Multi-selection is supported: hold a modifier key while clicking to add images to the current selection without clearing it.
+
+## How large libraries stay fast
+
+<AccordionGroup>
+  <Accordion title="Why doesn't my CPU spike when scrolling?">
+    The virtualizer ensures only the visible rows (plus a small overscan buffer) exist in the DOM at any time. A library of 10,000 photos has the same DOM complexity as one with 50 photos when you are looking at a single screenful.
+  </Accordion>
+  <Accordion title="Why do some thumbnails appear grey initially?">
+    A grey placeholder is shown while a thumbnail is being generated for the first time. Once `get_thumbnail` returns the cached path, the placeholder is replaced with the real image. The prefetch system minimises how often this happens during normal scrolling.
+  </Accordion>
+  <Accordion title="Where are thumbnails stored on disk?">
+    Thumbnails are stored inside the platform-specific app cache directory (for example `~/.cache/extents/` on Linux, `~/Library/Caches/extents/` on macOS). Each thumbnail is a JPEG named by its BLAKE3 content hash.
+  </Accordion>
+</AccordionGroup>

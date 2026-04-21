@@ -1,0 +1,65 @@
+---
+title: "Photo annotations: star ratings and pick/reject flags"
+description: "Assign 0–5 star ratings and pick, reject, or unflagged status to any image. Annotations persist in a local SQLite database and survive app restarts."
+---
+
+Annotations let you sort and evaluate your photos without editing them. Extents provides two independent annotation types — star ratings and flags — that you can set on any image in the gallery. These are the primary tools for culling a shoot: working through a set of images and identifying which to keep, which to process further, and which to discard.
+
+## Star ratings
+
+You can assign a rating of 0 to 5 stars to any image. A rating of 0 means the image is unrated. Ratings from 1 to 5 represent increasing levels of interest, with 5 being your best selects.
+
+Ratings are stored as integers clamped to the range `[0, 5]`. Any value outside that range is silently clamped before being written to the database:
+
+```rust
+let rating_value = entry.value.clamp(0, 5);
+```
+
+## Flags
+
+Flags give each image one of three statuses:
+
+| Flag | Meaning |
+|---|---|
+| `picked` | Marked as a keeper — an image you want to export or process further. |
+| `rejected` | Marked for removal from the library. |
+| `unflagged` | Default state — no decision made yet. |
+
+Any value other than `"picked"` or `"rejected"` is treated as `"unflagged"` by the backend. This means unrecognized flag strings cannot corrupt the database.
+
+## How annotations are stored
+
+Annotations are stored in a SQLite database maintained by Extents, **not** in the image's sidecar file. The database holds one row per annotated image in an `image_annotations` table:
+
+```sql
+CREATE TABLE IF NOT EXISTS image_annotations (
+    file_path TEXT PRIMARY KEY,
+    rating    INTEGER NOT NULL DEFAULT 0,
+    flag      TEXT    NOT NULL DEFAULT 'unflagged',
+    updated_at INTEGER NOT NULL
+);
+```
+
+The `file_path` column is the primary key — each absolute image path has at most one annotation row. Writes use an upsert pattern (`INSERT ... ON CONFLICT DO UPDATE`) so setting a rating or flag on an already-annotated image updates the existing row rather than creating a duplicate.
+
+Because annotations live in the database rather than the sidecar, they are independent of the edit recipe. You can delete a sidecar without affecting the image's rating or flag, and vice versa.
+
+## Reading annotations back
+
+When the gallery loads a set of images, Extents queries the database for annotations matching those file paths in a single batch call. Images that have no annotation row in the database are treated as unrated and unflagged — no default row is written until you actually annotate the image.
+
+## Setting annotations
+
+Click the star icons below a thumbnail to set a rating. Click the flag button to cycle through `unflagged → picked → rejected → unflagged`. Changes are written to the database immediately using a transactional batch write, so they persist even if the app is force-quit shortly afterward.
+
+<Tip>
+  Use ratings and flags together to efficiently cull a shoot. A common workflow is to make a first pass flagging obvious rejects, then a second pass rating the remaining images 1–5. When gallery filtering is available, you will be able to show only picked images or hide all rejects in a single click.
+</Tip>
+
+## Annotations across sessions
+
+Because annotations are stored in the local SQLite database, they persist automatically across app restarts. There is nothing to save manually — every annotation change is committed to the database as soon as you make it.
+
+## Planned filtering
+
+The gallery filter feature — which will let you show only images matching a given rating or flag — is planned as part of Phase 2. The underlying data is already stored; the filter UI is the remaining work. Once available, you will be able to filter by any combination of minimum star rating and flag status.
